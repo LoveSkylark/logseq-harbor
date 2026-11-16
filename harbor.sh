@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Builds and runs the Logseq harbor stack: sync, web, and one MCP container per graph.
 #
-# Usage: ./harbor.sh {build|up|update [clear]|stop|status}
-#   build         build the sync, web and MCP images
+# Usage: ./harbor.sh {up|update [clear]|stop|status}
 #   up            start sync and web, then one MCP container per graph
 #   update        start MCP containers only for graphs in config.yaml that have no container yet
 #   update clear  also remove MCP containers for graphs no longer in config.yaml (volumes are kept)
@@ -13,11 +12,10 @@
 # host port (12315, 12316, ...), volume and host directory under graphs_dir. 'web: false' skips the
 # web container. Secrets may also be set in the process environment, which overrides config.yaml.
 # HARBOR_RUNTIME (default: podman, use docker on Linux if preferred) and HARBOR_RUNTIME_ARGS
-# (extra CLI arguments) select the container CLI. HARBOR_LOGSEQ_SRC points at the logseq checkout.
+# (extra CLI arguments) select the container CLI. Build the images first with build.ps1.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-logseq_src="${HARBOR_LOGSEQ_SRC:-$(dirname "$root")/logseq}"
 runtime="${HARBOR_RUNTIME:-podman}"
 runtime_args=()
 if [[ -n "${HARBOR_RUNTIME_ARGS:-}" ]]; then
@@ -100,20 +98,6 @@ graph_slug() {
   printf '%s' "$1" | sed -E 's/[^A-Za-z0-9_-]+/-/g; s/^-+//; s/-+$//'
 }
 
-build_images() {
-  if [[ ! -d "$logseq_src" ]]; then
-    echo "logseq source not found at $logseq_src (set HARBOR_LOGSEQ_SRC)" >&2
-    exit 1
-  fi
-  build_one "$sync_image" "$root/sync"
-  build_one "$web_image" "$root/web"
-  build_one "$mcp_image" "$root/mcp"
-}
-
-build_one() {
-  rt build --network host --build-context "logseq=$logseq_src" -t "$1" "$2"
-}
-
 wait_for_sync() {
   local i
   for ((i = 0; i < 60; i++)); do
@@ -168,7 +152,7 @@ start_stack() {
   local image
   for image in "$sync_image" "$web_image" "$mcp_image"; do
     if ! rt image inspect "$image" >/dev/null 2>&1; then
-      echo "image $image not found; run '$0 build' first" >&2
+      echo "image $image not found; run build.ps1 first" >&2
       exit 1
     fi
   done
@@ -310,7 +294,6 @@ clear_secrets() {
 trap clear_secrets EXIT
 
 case "${1:-up}" in
-  build) build_images ;;
   up) start_stack ;;
   update) start_stack --mcp-only "${2:-}" ;;
   stop) stop_stack ;;
@@ -319,7 +302,7 @@ case "${1:-up}" in
     show_mcp_portals
     ;;
   *)
-    echo "usage: $0 {build|up|update [clear]|stop|status}" >&2
+    echo "usage: $0 {up|update [clear]|stop|status}" >&2
     exit 2
     ;;
 esac

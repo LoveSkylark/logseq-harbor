@@ -18,7 +18,6 @@ HARBOR_RUNTIME (default: podman) and HARBOR_RUNTIME_ARGS (extra CLI arguments) s
 container CLI, e.g. HARBOR_RUNTIME_ARGS="--remote --connection podman-machine-default-root".
 
 .PARAMETER Command
-build  - build the sync, web and MCP images
 up     - start sync and web, then one MCP container per graph
 update - start MCP containers only for graphs in config.yaml that have no container yet
 update clear - also remove MCP containers for graphs no longer in config.yaml (volumes are kept)
@@ -27,7 +26,7 @@ status - list harbor containers and active MCP portals
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('build', 'up', 'update', 'stop', 'status')]
+    [ValidateSet('up', 'update', 'stop', 'status')]
     [string]$Command = 'up',
     [Parameter(Position = 1)]
     [ValidateSet('clear')]
@@ -39,7 +38,6 @@ if ($Option -and $Command -ne 'update') { throw "'$Option' is only valid with 'u
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$logseqSrc = if ($env:HARBOR_LOGSEQ_SRC) { $env:HARBOR_LOGSEQ_SRC } else { Join-Path (Split-Path $root -Parent) 'logseq' }
 $runtime = if ($env:HARBOR_RUNTIME) { $env:HARBOR_RUNTIME } else { 'podman' }
 $runtimeArgs = if ($env:HARBOR_RUNTIME_ARGS) { @($env:HARBOR_RUNTIME_ARGS -split ' ' | Where-Object { $_ }) } else { @() }
 
@@ -109,20 +107,6 @@ function Remove-HarborContainers([string[]]$Names) {
 
 function Ensure-Volume([string]$Name) {
     if (-not (Test-Rt volume inspect $Name)) { Invoke-Rt volume create $Name | Out-Null }
-}
-
-function Build-Images {
-    if (-not (Test-Path -LiteralPath $logseqSrc)) {
-        throw "logseq source not found at $logseqSrc (set HARBOR_LOGSEQ_SRC)"
-    }
-    $builds = @(
-        @{ Image = $syncImage; Context = Join-Path $root 'sync' },
-        @{ Image = $webImage; Context = Join-Path $root 'web' },
-        @{ Image = $mcpImage; Context = Join-Path $root 'mcp' }
-    )
-    foreach ($build in $builds) {
-        Invoke-Rt build --network host --build-context "logseq=$logseqSrc" -t $build.Image $build.Context
-    }
 }
 
 function Wait-ForSync {
@@ -322,7 +306,7 @@ function Start-Stack([switch]$McpOnly, [switch]$ClearStale) {
     $baseUrl = if ($settings['db_sync_base_url']) { $settings['db_sync_base_url'] } else { "http://localhost:$syncPort" }
 
     foreach ($image in $syncImage, $webImage, $mcpImage) {
-        if (-not (Test-Rt image inspect $image)) { throw "image $image not found; run 'harbor.ps1 build' first" }
+        if (-not (Test-Rt image inspect $image)) { throw "image $image not found; run build.ps1 first" }
     }
 
     # Secrets reach the containers through the environment, so they never appear on a command line.
@@ -429,7 +413,6 @@ function Show-McpPortals {
 
 try {
     switch ($Command) {
-        'build' { Build-Images }
         'up' { Start-Stack }
         'update' { Start-Stack -McpOnly -ClearStale:($Option -eq 'clear') }
         'stop' {

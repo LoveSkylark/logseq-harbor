@@ -16,6 +16,54 @@ VNC, or browser is needed.
 `harbor.ps1` (Windows) and `harbor.sh` (Linux) start the stack. They start sync, optionally web, and one
 MCP container per graph listed in `config.yaml`. Each graph's files are also mounted on the host.
 
+## How it works
+
+Harbor runs the real Logseq app, headless, once per graph. It does not reimplement Logseq.
+
+1. **Sync server (`sync`)** is Logseq's own DB sync server, running on your machine. It stores every graph
+   that your Logseq account syncs, plus the account's encryption key. The graph data is stored on your machine.
+   Sign-in still uses your Logseq account.
+2. **Web app (`web`, optional)** is Logseq's web client. It connects to the same sync server through the proxy.
+3. **MCP containers (`mcp`, one per graph)** each sign in to your account with `config.yaml`. On first start they
+   download their graph from the sync server, mark it as downloaded, and open it in the Logseq app running under a
+   virtual display (Xvfb). The app's built-in MCP server (the one you enable in Logseq's settings) is switched on
+   for that container.
+4. **Proxy (`proxy`)** is the single entry point on port 8080. It serves the web app, forwards `/sync/` to the
+   sync server, and forwards `/mcp/<route>` to the matching graph's container. `/mcp` lists the graphs and their
+   URLs for clients that connect to several graphs.
+
+Each graph's MCP server is reachable at its own port (12315, 12316, ...) and through the proxy route. Both need the
+`logseq_mcp_token` bearer token. The sync server uses your Logseq login, and the web app uses `web_user` and
+`web_password`.
+
+### Why use it
+
+- **Your graphs without a desktop window.** The MCP containers keep graphs open with no GUI, so an assistant can
+  read and write them while the desktop app is closed or on another machine.
+- **Same engine as the app.** Tools run inside Logseq's own DB engine, so reads and writes follow the app's rules
+  for blocks, properties, references, and queries, not a re-implementation of its file format.
+- **Your data stays local.** Graph data and the sync server's storage live on your machine, under `sync_data_dir`
+  and `graphs_dir`. Sign-in still uses your Logseq account.
+- **Several graphs, one setup.** Add a name under `graphs:` and run `harbor.ps1 update`. Clients such as the
+  [Harbor Connect extension](./extensions/logseq-harbor-connect/README.md) read `/mcp` and connect to all of them.
+
+### How it differs from a standard MCP server
+
+A typical MCP server is a small program that wraps an API or reads files directly. It exposes tools that call that
+API, and it has no copy of the application's own logic.
+
+| | Standard MCP server | logseq-harbor |
+| --- | --- | --- |
+| What runs | A wrapper process that calls an API or parses files | The real Logseq app, headless, one per graph |
+| Where the data comes from | Whatever the wrapper reads (files, an API, or a database you point it at) | Your Logseq account's graphs, downloaded from your own sync server |
+| Rules for writes and queries | Re-implemented by the wrapper | Logseq's own DB engine |
+| Graphs | Usually one per server instance | One container per graph, all listed at `/mcp` |
+| Access | Usually a local stdio connection | HTTP with a bearer token, behind one proxy, or direct per-graph ports |
+| Needs the desktop app | No | No, the app runs inside the container |
+
+Harbor adds the moving parts (sync server, proxy, one container per graph, and the credentials). In exchange, MCP
+sees the same graphs and behaves like the app.
+
 ## Prerequisites
 
 - Podman. The scripts call the `podman` CLI; set `HARBOR_RUNTIME_ARGS` if you use a remote machine
@@ -27,13 +75,16 @@ MCP container per graph listed in `config.yaml`. Each graph's files are also mou
 
 ## Configuration
 
-Create `config.yaml` next to the scripts. Do not commit it; `.gitignore` already excludes it.
+Copy [config.example.yaml](config.example.yaml) to `config.yaml` next to the scripts and fill in your values.
+Do not commit `config.yaml`; `.gitignore` already excludes it.
 
 ```yaml
 graphs:
   - my-graph
   - another-graph
 web: true
+web_user: <username for the web app>
+web_password: <password for the web app>
 graphs_dir: ~/logseq-harbor/graphs
 db_sync_admin_token: <random string>
 logseq_mcp_token: <random string>
@@ -64,16 +115,15 @@ download encrypted graphs; without it their graphs stay empty. It is optional fo
 
 ## Build
 
-From this folder, build the three images once (and again after changes to `logseq`, `sync`, `web` or `mcp`):
+Build the images and the packaged skill and extension from this folder. Run it again after changes to `logseq`, `sync`, `web`, `mcp`, `skills/logseq-harbor` or `extensions/logseq-harbor-connect`:
 
 ```powershell
-.\harbor.ps1 build
+.\build.ps1
 ```
 
-```bash
-./harbor.sh build
-```
+On Linux or macOS, or in Git Bash, use `./build.sh` instead. It does the same work and needs `zip` or `python3` for the skill zip.
 
+It writes `skills/logseq-harbor.zip` and `extensions/logseq-harbor-connect/logseq-harbor-connect.mcpb`.
 The MCP build is slow the first time. Dependency installs run before the source is copied, so
 later source-only changes only rerun the compile steps.
 
@@ -152,7 +202,8 @@ Removing containers keeps the data. Use `podman volume rm` only when you want to
 
 ## Layout
 
-- `harbor.ps1`, `harbor.sh`: build and run the stack (PowerShell and bash)
+- `harbor.ps1`, `harbor.sh`: run the stack (PowerShell and bash)
+- `build.ps1`, `build.sh`: build the three images, then rebuild the skill zip and the extension package (PowerShell and bash)
 - `extensions/logseq-harbor-connect/`: Claude Desktop extension that connects to every graph listed by `/mcp`
 - `skills/logseq-harbor/`: agent skill for DB graphs, including `reference/harbor-multi-graph.md`
 - `config.yaml`: your graphs, web switch, host graph folder and credentials (git-ignored)

@@ -1,0 +1,20 @@
+# Copy this file to config.yaml and fill in your values. config.yaml is git-ignored.
+# Use only plain "key: value" pairs and the graphs: list. Do not add inline comments after values.
+
+graphs:
+  - my-graph
+  - another-graph
+web: true
+web_user: <username for the web app>
+web_password: <password for the web app>
+graphs_dir: ~/logseq-harbor/graphs
+# Optional: defaults to ~/logseq-harbor/sync-data
+# sync_data_dir: ~/logseq-harbor/sync-data
+db_sync_admin_token: <random string>
+logseq_mcp_token: <random string>
+logseq_username: <your Logseq account email>
+logseq_password: <your Logseq account password>
+# Needed for encrypted graphs (most of them). Headless MCP containers cannot ask for it.
+logseq_e2ee_password: <your Logseq encryption password>
+# Optional, defaults to http://localhost:8787
+# db_sync_base_url: http://localhost:8787
