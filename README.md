@@ -4,10 +4,10 @@ Containers for running Logseq's sync server, web app, and MCP server on your own
 
 | Service | Image | Port | What it does |
 | --- | --- | --- | --- |
-| `sync` | `localhost/logseq-sync` | 8787 | DB sync server (SQLite storage, filesystem assets) |
+| `sync` | `localhost/logseq-sync` | (none published) | DB sync server (SQLite storage, filesystem assets), reached through the proxy at `/sync/` |
 | `proxy` | `nginx:alpine` | 8080 | Single entry point: `/` web app, `/sync/` sync, `/mcp` graph list, `/mcp/<route>` one graph's MCP |
 | `web` | `localhost/logseq-web` | none | Logseq web app served by nginx, reached through the proxy (only when `web: true`) |
-| `mcp` | `localhost/logseq-mcp` | 12315+ | Logseq desktop app under Xvfb, with its MCP HTTP server enabled; one container per graph |
+| `mcp` | `localhost/logseq-mcp` | (none published) | Logseq desktop app under Xvfb, with its MCP HTTP server enabled; one container per graph, reached through the proxy |
 
 The `mcp` service signs in to your Logseq account with credentials from `config.yaml` and downloads one
 sync graph on first start. It then keeps that graph open, so MCP always has a graph to work on. No GUI,
@@ -32,7 +32,7 @@ Harbor runs the real Logseq app, headless, once per graph. It does not reimpleme
    sync server, and forwards `/mcp/<route>` to the matching graph's container. `/mcp` lists the graphs and their
    URLs for clients that connect to several graphs.
 
-Each graph's MCP server is reachable at its own port (12315, 12316, ...) and through the proxy route. Both need the
+Each graph's MCP server is reached only through its proxy route. No host ports are published for the graph containers. The route needs the
 `logseq_mcp_token` bearer token. The sync server uses your Logseq login, and the web app uses `web_user` and
 `web_password`.
 
@@ -58,7 +58,7 @@ API, and it has no copy of the application's own logic.
 | Where the data comes from | Whatever the wrapper reads (files, an API, or a database you point it at) | Your Logseq account's graphs, downloaded from your own sync server |
 | Rules for writes and queries | Re-implemented by the wrapper | Logseq's own DB engine |
 | Graphs | Usually one per server instance | One container per graph, all listed at `/mcp` |
-| Access | Usually a local stdio connection | HTTP with a bearer token, behind one proxy, or direct per-graph ports |
+| Access | Usually a local stdio connection | HTTP with a bearer token, behind one proxy with a route per graph |
 | Needs the desktop app | No | No, the app runs inside the container |
 
 Harbor adds the moving parts (sync server, proxy, one container per graph, and the credentials). In exchange, MCP
@@ -92,11 +92,11 @@ logseq_username: <your Logseq account email>
 logseq_password: <your Logseq account password>
 # Needed for encrypted graphs (most of them). Headless MCP containers cannot ask for it.
 logseq_e2ee_password: <your Logseq encryption password>
-# Optional, defaults to http://localhost:8787
-# db_sync_base_url: http://localhost:8787
+# Optional, defaults to http://localhost:8080/sync
+# db_sync_base_url: http://localhost:8080/sync
 ```
 
-- `graphs`: one MCP container starts per entry. Ports are assigned in order from 12315 (12315, 12316, ...).
+- `graphs`: one MCP container starts per entry. Each one is reached through its `/mcp/<route>` on the proxy; no host port is published.
 - `web`: `true` starts the web app behind the proxy at `http://localhost:8080/`; `false` skips it. The proxy starts either way.
 - `web_user` / `web_password`: HTTP basic auth for the web app at `/` (required when `web: true`). Sync (`/sync/`) uses the Logseq login, and MCP uses its bearer token, so neither uses these.
 - `graphs_dir`: host folder for the graph files. Each graph is mounted at `<graphs_dir>/<graph>`.
@@ -139,15 +139,13 @@ later source-only changes only rerun the compile steps.
 
 `up` and `status` print every active MCP portal (graph name and URL). `update` leaves running containers
 alone and only creates the MCP containers that do not exist yet, so it needs the sync container to be
-running. It gives each new container the first port that no running portal uses. `up` assigns ports by a
-graph's position in `graphs:` (12315, 12316, ...), so after `up` a graph's port can differ from the one
-`update` gave it. Check the printed portal list for the real ports.
+running.
 
 Graph names may contain spaces (for example `Campaign - Northern Light`). The folder and mount path use the
 exact name. Container and volume names use a slug with only letters, digits, `-` and `_`, so the example
 becomes `logseq-mcp-Campaign---Northern-Light` and `mcp-data-Campaign---Northern-Light`.
 
-- Sync: `http://localhost:8787`
+- Sync: through the proxy at `http://localhost:8080/sync/` (the web app and clients use the same origin)
 - Proxy: `http://localhost:8080`
   - `/` web app (only when `web: true`)
   - `/sync/` sync server (`/sync` redirects there)
@@ -157,8 +155,6 @@ becomes `logseq-mcp-Campaign---Northern-Light` and `mcp-data-Campaign---Northern
   - `/mcp/<route>` MCP for one graph, with `Authorization: Bearer <logseq_mcp_token>`. The route is the
     graph name lowercased, with each run of other characters turned into `-`
     (`Campaign - 7th Trial` becomes `campaign-7th-trial`). Routes are case-sensitive.
-- MCP, one per graph, also on its own port: `http://localhost:12315/mcp`, `12316`, ... in the order listed
-  in `config.yaml`, with the same bearer token
 
 The proxy is generated from the running containers on `up` and `update`. nginx resolves upstreams at
 startup, so after restarting an MCP container, restart `logseq-proxy` too.

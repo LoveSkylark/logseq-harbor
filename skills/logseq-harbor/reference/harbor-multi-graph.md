@@ -7,8 +7,8 @@ graphs.
 ## How Harbor runs graphs
 
 - `config.yaml` lists the sync graphs under `graphs:`. Each graph gets its own
-  MCP container, named `logseq-mcp-<slug>`, and its own host port, starting at
-  12315 and counting up. The slug keeps letters, digits, `_` and `-`; each run
+  MCP container, named `logseq-mcp-<slug>`, reached only through its proxy route.
+    No host port is published for it. The slug keeps letters, digits, `_` and `-`; each run
   of other characters becomes `-`, and leading and trailing `-` are trimmed.
 - Each container opens exactly one graph. A call to a container reads or writes
   only that graph. There is no tool that spans graphs.
@@ -40,13 +40,9 @@ not `a-z` or `0-9` with `-`, then trim the `-` at both ends. For example,
 `Campaign - 7th Trial` becomes `campaign-7th-trial`. Routes are case-sensitive,
 so `/mcp/Personal` returns 404; use `/mcp/personal`.
 
-Each graph is also reachable directly on its own port, `http://localhost:<port>/mcp`,
-with the same bearer token. Use the port that `harbor.ps1 status` prints.
-
 ## Clients
 
-- **Single graph:** point the client at `http://localhost:8080/mcp/<route>`, or
-  at the graph's direct port.
+- **Single graph:** point the client at `http://localhost:8080/mcp/<route>`.
 - **Several graphs:** the Logseq Harbor Connect Claude Desktop extension reads
   `/mcp`, connects to each graph's `url`, and exposes every tool with the graph
   slug as a prefix, for example `Personal__findEntities`. Its tool descriptions

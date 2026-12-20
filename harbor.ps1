@@ -4,7 +4,7 @@ Builds and runs the Logseq harbor stack: sync, web, one MCP container per graph,
 
 .DESCRIPTION
 Reads config.yaml next to this script. Each entry under 'graphs' gets its own MCP container, host
-port (12315, 12316, ...), volume and host directory under graphs_dir. 'web: false' skips the web
+MCP port (12315 on each container's own network), volume and host directory under graphs_dir. 'web: false' skips the web
 container. Secrets may also be set in the process environment, which overrides config.yaml.
 
 The reverse proxy (logseq-proxy) listens on port 8080 and routes:
@@ -110,16 +110,13 @@ function Ensure-Volume([string]$Name) {
 }
 
 function Wait-ForSync {
-    for ($i = 0; $i -lt 60; $i++) {
-        try {
-            Invoke-WebRequest -Uri "http://localhost:$syncPort" -UseBasicParsing -TimeoutSec 3 | Out-Null
-            return
-        } catch {
-            if ($_.Exception.Response) { return }
-        }
+    # The sync port is no longer published, so check that the container stays up instead of probing a host port.
+    for ($i = 0; $i -lt 30; $i++) {
+        $running = @(& $runtime @runtimeArgs ps --filter 'name=^logseq-sync$' --filter 'status=running' --format '{{.Names}}' 2>$null)
+        if ($running -contains 'logseq-sync') { return }
         Start-Sleep -Seconds 2
     }
-    throw "sync did not answer on port $syncPort"
+    throw 'logseq-sync did not start; see: podman logs logseq-sync'
 }
 
 function Resolve-HostPath([string]$Path) {
@@ -214,6 +211,12 @@ function Start-Proxy {
         '    location = /sync {',
         '        return 308 $scheme://$http_host/sync/;',
         '    }',
+        '    # The sync HTTP API is served at the server root; the web app calls it under /sync/.',
+        '    location ~ ^/sync/((graphs|api|e2ee|assets)(/.*)?)$ {',
+        '        proxy_pass http://logseq-sync:8787/$1;',
+        '        proxy_set_header Host $host;'
+    ) + $common + '    }') -join "`n")
+    $locations.Add((@(
         '    location /sync/ {',
         '        proxy_pass http://logseq-sync:8787;',
         '        proxy_set_header Host $host;'
@@ -303,7 +306,7 @@ function Start-Stack([switch]$McpOnly, [switch]$ClearStale) {
     $graphsDir = Resolve-HostPath $(if ($settings['graphs_dir']) { $settings['graphs_dir'] } else { '~/logseq-harbor/graphs' })
     $syncDataDir = Resolve-HostPath $(if ($settings['sync_data_dir']) { $settings['sync_data_dir'] } else { '~/logseq-harbor/sync-data' })
     $appDataDir = Resolve-HostPath $(if ($settings['mcp_data_dir']) { $settings['mcp_data_dir'] } else { '~/logseq-harbor/app-data' })
-    $baseUrl = if ($settings['db_sync_base_url']) { $settings['db_sync_base_url'] } else { "http://localhost:$syncPort" }
+    $baseUrl = if ($settings['db_sync_base_url']) { $settings['db_sync_base_url'] } else { "http://localhost:$webPort/sync" }
 
     foreach ($image in $syncImage, $webImage, $mcpImage) {
         if (-not (Test-Rt image inspect $image)) { throw "image $image not found; run build.ps1 first" }
@@ -337,7 +340,6 @@ function Start-Stack([switch]$McpOnly, [switch]$ClearStale) {
     Remove-HarborContainers (@('logseq-sync', 'logseq-web', 'logseq-proxy', 'logseq-mcp') + @($graphs | ForEach-Object { 'logseq-mcp-' + (Get-GraphSlug $_) }))
 
     Invoke-Rt run -d --name logseq-sync --network $network --restart unless-stopped `
-        -p "${syncPort}:8787" `
         -e DB_SYNC_PORT=8787 -e "DB_SYNC_BASE_URL=$baseUrl" -e DB_SYNC_DATA_DIR=/app/data `
         -e DB_SYNC_STORAGE_DRIVER=sqlite -e DB_SYNC_ASSETS_DRIVER=filesystem -e DB_SYNC_LOG_LEVEL=info `
         -e DB_SYNC_ADMIN_TOKEN `
@@ -346,7 +348,7 @@ function Start-Stack([switch]$McpOnly, [switch]$ClearStale) {
         -v "$($syncDataDir -replace '\\', '/'):/app/data" --read-only --tmpfs /tmp --cap-drop ALL `
         --security-opt no-new-privileges:true $syncImage | Out-Null
     Wait-ForSync
-    Write-Host "sync on http://localhost:$syncPort"
+    Write-Host "sync reached through the proxy at http://localhost:$webPort/sync/"
 
     if ($webEnabled) {
         # The web app is reached through logseq-proxy, so it publishes no host port of its own.
@@ -365,8 +367,7 @@ function Start-McpContainers([string[]]$Graphs, [string]$GraphsDir, [string]$App
     # update must not reuse a port held by a running portal, so it takes the first free one.
     $usedPorts = @()
     if ($OnlyMissing) {
-        $usedPorts = @(& $runtime @runtimeArgs ps --filter 'name=logseq-mcp-' --format '{{.Ports}}' 2>$null |
-            ForEach-Object { if ($_ -match ':(\d+)->') { [int]$Matches[1] } })
+        $usedPorts = @(Get-McpPortals | ForEach-Object { $_.Port })
     }
     $nextFree = $mcpBasePort
     for ($i = 0; $i -lt $Graphs.Count; $i++) {
@@ -391,8 +392,9 @@ function Start-McpContainers([string[]]$Graphs, [string]$GraphsDir, [string]$App
         # Podman accepts forward slashes for Windows host paths.
         $hostMount = $hostDir -replace '\\', '/'
         $appDataMount = $appDataHostDir -replace '\\', '/'
+        # Nothing is published on this port now. It is the Host the proxy sends and the MCP server accepts.
         Invoke-Rt run -d --name "logseq-mcp-$slug" --network $network --restart unless-stopped `
-            --shm-size 1gb -p "${port}:12315" -v "${appDataMount}:/data" `
+            --shm-size 1gb -v "${appDataMount}:/data" `
             -v "${hostMount}:/data/home/logseq/graphs/$graph" `
             -e LOGSEQ_MCP_ENABLED=true -e LOGSEQ_MCP_HOST=0.0.0.0 -e LOGSEQ_MCP_PORT=12315 `
             -e LOGSEQ_MCP_TOKEN -e LOGSEQ_USERNAME -e LOGSEQ_PASSWORD -e LOGSEQ_E2EE_PASSWORD `
@@ -407,7 +409,7 @@ function Show-McpPortals {
     if ($portals.Count -eq 0) { Write-Host 'no active MCP portals'; return }
     Write-Host 'Active MCP portals:'
     foreach ($portal in $portals) {
-        Write-Host "  '$($portal.Graph)' -> http://localhost:$webPort/mcp/$(Get-RouteSlug $portal.Graph)  (direct: http://localhost:$($portal.Port)/mcp)"
+        Write-Host "  '$($portal.Graph)' -> http://localhost:$webPort/mcp/$(Get-RouteSlug $portal.Graph)"
     }
 }
 

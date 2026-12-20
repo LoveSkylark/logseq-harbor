@@ -16,5 +16,5 @@ logseq_username: <your Logseq account email>
 logseq_password: <your Logseq account password>
 # Needed for encrypted graphs (most of them). Headless MCP containers cannot ask for it.
 logseq_e2ee_password: <your Logseq encryption password>
-# Optional, defaults to http://localhost:8787
-# db_sync_base_url: http://localhost:8787
+# Optional, defaults to http://localhost:8080/sync
+# db_sync_base_url: http://localhost:8080/sync

@@ -31,9 +31,11 @@ RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
 
 WORKDIR /src
 
-# Point the web app's sync client at the local sync service (ws/http 127.0.0.1:8787) instead of
-# api.logseq.io. Read at compile time by frontend.config/ENABLE-DB-SYNC-LOCAL in shadow-cljs.edn.
+# Point the web app's sync client at the local sync service instead of api.logseq.io. Read at compile
+# time by frontend.config/ENABLE-DB-SYNC-LOCAL in shadow-cljs.edn. patch-web-source.py then makes the
+# client use the page's own origin under /sync, so it goes through the proxy.
 ENV ENABLE_DB_SYNC_LOCAL=true
+COPY patch-web-source.py /tmp/patch-web-source.py
 
 # Only source trees are copied; build outputs and node_modules are regenerated.
 COPY --from=logseq package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc \
@@ -56,7 +58,8 @@ COPY --from=logseq static/img ./static/img
 COPY --from=logseq static/mobile ./static/mobile
 COPY --from=logseq static/windows ./static/windows
 
-RUN pnpm install --frozen-lockfile \
+RUN python3 /tmp/patch-web-source.py . \
+    && pnpm install --frozen-lockfile \
     && pnpm release
 
 # Web app runner image
