@@ -70,9 +70,9 @@ COPY --from=logseq icons ./icons
 COPY --from=logseq sidecar ./sidecar
 COPY --from=logseq .agents ./.agents
 COPY --from=logseq static/electron-builder.yml \
-    static/electron.js static/entitlements.plist static/forge.config.test.js \
+    static/entitlements.plist \
     static/icon.png static/icon_monochrome.png static/icons.edn static/index.html \
-    static/marketplace.html static/404.html static/tests.js static/db-worker-node.js ./static/
+    static/marketplace.html static/404.html ./static/
 COPY --from=logseq static/css ./static/css
 COPY --from=logseq static/docs ./static/docs
 COPY --from=logseq static/icons ./static/icons
