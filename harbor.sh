@@ -3,14 +3,14 @@
 #
 # Usage: ./harbor.sh {up|update [clear]|stop|status}
 #   up            start sync and web, then one MCP container per graph
-#   update        start MCP containers only for graphs in config.yaml that have no container yet
+#   update        start missing MCP containers and refresh the MCP proxy
 #   update clear  also remove MCP containers for graphs no longer in config.yaml (volumes are kept)
 #   stop          remove all harbor containers (volumes are kept)
 #   status        list harbor containers and active MCP portals
 #
 # Reads config.yaml next to this script. 'graphs' lists the graphs; each gets its own MCP container,
 # host port (12315, 12316, ...), volume and host directory under graphs_dir. 'web: false' skips the
-# web container. Secrets may also be set in the process environment, which overrides config.yaml.
+# web app. The proxy still serves MCP and sync. Secrets may also be set in the process environment.
 # HARBOR_RUNTIME (default: podman, use docker on Linux if preferred) and HARBOR_RUNTIME_ARGS
 # (extra CLI arguments) select the container CLI. Build the images first with build.ps1.
 set -euo pipefail
@@ -98,6 +98,81 @@ graph_slug() {
   printf '%s' "$1" | sed -E 's/[^A-Za-z0-9_-]+/-/g; s/^-+//; s/-+$//'
 }
 
+route_slug() {
+  printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//'
+}
+
+start_proxy() {
+  local web="$1" web_tls_dir="$2" web_http_lan="$3"
+  local proxy_dir="$HOME/logseq-harbor/proxy-linux"
+  local tls=false name env_vars graph port names_output old_name="" was_running=false
+  local -a names=() entries=() mounts=() ports=()
+  [[ -n "$web_tls_dir" ]] && tls=true
+  names_output="$(rt ps --filter 'name=^logseq-mcp-' --filter 'status=running' --format '{{.Names}}')"
+  if [[ -n "$names_output" ]]; then
+    mapfile -t names <<<"$names_output"
+  fi
+  for name in "${names[@]}"; do
+    env_vars="$(rt inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name")"
+    graph="$(printf '%s\n' "$env_vars" | sed -n 's/^LOGSEQ_GRAPH_NAME=//p')"
+    port="$(printf '%s\n' "$env_vars" | sed -n 's/^LOGSEQ_MCP_PUBLISHED_PORT=//p')"
+    entries+=("$name" "$graph" "$port")
+  done
+  python3 "$root/web/generate-mcp-proxy.py" "$proxy_dir" "$tls" "$web" "${entries[@]}"
+  mounts=(
+    -v "$proxy_dir/nginx.conf:/etc/nginx/conf.d/default.conf:ro"
+    -v "$proxy_dir/routes.conf:/etc/harbor-proxy/routes.conf:ro"
+    -v "$proxy_dir/index.json:/etc/harbor-proxy/index.json:ro"
+  )
+  if [[ "$tls" == true ]]; then
+    mounts+=(
+      -v "$web_tls_dir/server.crt:/etc/harbor-tls/server.crt:ro"
+      -v "$web_tls_dir/server.key:/etc/harbor-tls/server.key:ro"
+    )
+    if [[ "$web_http_lan" == true ]]; then
+      ports=(-p "$web_port:443" -p "8081:80")
+    else
+      ports=(-p "$web_port:443" -p "127.0.0.1:8081:80")
+    fi
+  else
+    ports=(-p "$web_port:80")
+  fi
+  rt run --rm --network "$network" "${mounts[@]}" "$web_image" nginx -t >/dev/null
+
+  if rt container inspect logseq-web >/dev/null 2>&1; then
+    old_name="logseq-web-replaced-$$"
+    if rt container inspect "$old_name" >/dev/null 2>&1; then
+      echo "cannot replace web container: $old_name already exists" >&2
+      return 1
+    fi
+    if [[ "$(rt inspect --format '{{.State.Running}}' logseq-web)" == true ]]; then
+      was_running=true
+      rt stop logseq-web >/dev/null
+    fi
+    rt rename logseq-web "$old_name"
+  fi
+  if ! rt run -d --name logseq-web --network "$network" --restart unless-stopped \
+    "${ports[@]}" "${mounts[@]}" "$web_image" >/dev/null; then
+    remove_containers logseq-web
+    if [[ -n "$old_name" ]]; then
+      rt rename "$old_name" logseq-web
+      [[ "$was_running" == false ]] || rt start logseq-web >/dev/null
+    fi
+    return 1
+  fi
+  if [[ -n "$old_name" ]]; then
+    rt rm "$old_name" >/dev/null
+  fi
+  if [[ "$tls" == true ]]; then
+    echo "proxy on https://localhost:$web_port (/mcp graph list)"
+    if [[ "$web_http_lan" == true ]]; then
+      echo "warning: HTTP on port 8081 is accessible from the network and is not encrypted" >&2
+    fi
+  else
+    echo "proxy on http://localhost:$web_port (/mcp graph list)"
+  fi
+}
+
 wait_for_sync() {
   local i
   for ((i = 0; i < 60; i++)); do
@@ -122,7 +197,8 @@ start_stack() {
   done
 
   local -a graphs=()
-  local graph
+  local graph route slug
+  local -A routes=() slugs=()
   graphs=("${config_graphs[@]+"${config_graphs[@]}"}")
   if [[ ${#graphs[@]} -eq 0 ]]; then
     echo "list at least one graph under graphs: in config.yaml" >&2
@@ -133,6 +209,14 @@ start_stack() {
       echo "graph '$graph' must be a valid folder name (no \\ / : * ? \" < > |)" >&2
       exit 1
     fi
+    route="$(route_slug "$graph")"
+    slug="$(graph_slug "$graph")"
+    if [[ -z "$route" || -n "${routes[$route]:-}" || -n "${slugs[$slug]:-}" ]]; then
+      echo "graph '$graph' has an empty or duplicate MCP route or container name" >&2
+      exit 1
+    fi
+    routes["$route"]=1
+    slugs["$slug"]=1
   done
 
   local web="${settings[web]:-true}"
@@ -146,6 +230,28 @@ start_stack() {
   local graphs_dir sync_data_dir
   graphs_dir="$(expand_home "${settings[graphs_dir]:-~/logseq-harbor/graphs}")"
   sync_data_dir="$(expand_home "${settings[sync_data_dir]:-~/logseq-harbor/sync-data}")"
+
+  local web_tls_dir=""
+  if [[ -n "${settings[web_tls_dir]:-}" ]]; then
+    web_tls_dir="$(expand_home "${settings[web_tls_dir]}")"
+    if [[ ! -r "$web_tls_dir/server.crt" || ! -r "$web_tls_dir/server.key" ]]; then
+      echo "web_tls_dir must contain readable server.crt and server.key" >&2
+      exit 1
+    fi
+  fi
+
+  local web_http_lan="${settings[web_http_lan]:-false}"
+  case "$web_http_lan" in
+    true | false) ;;
+    *)
+      echo "web_http_lan must be true or false in config.yaml" >&2
+      exit 1
+      ;;
+  esac
+  if [[ "$web_http_lan" == true && -z "$web_tls_dir" ]]; then
+    echo "web_http_lan requires web_tls_dir" >&2
+    exit 1
+  fi
 
   local base_url="${settings[db_sync_base_url]:-http://localhost:$sync_port}"
 
@@ -184,6 +290,7 @@ start_stack() {
       fi
     fi
     start_mcp_containers true "$graphs_dir" "${graphs[@]}"
+    start_proxy "$web" "$web_tls_dir" "$web_http_lan"
     show_mcp_portals
     return
   fi
@@ -194,6 +301,7 @@ start_stack() {
   remove_containers "${stale[@]}"
 
   rt run -d --name logseq-sync --network "$network" --restart unless-stopped \
+    --userns=keep-id:uid=10001,gid=10001 \
     -p "$sync_port:8787" \
     -e DB_SYNC_PORT=8787 -e "DB_SYNC_BASE_URL=$base_url" -e DB_SYNC_DATA_DIR=/app/data \
     -e DB_SYNC_STORAGE_DRIVER=sqlite -e DB_SYNC_ASSETS_DRIVER=filesystem -e DB_SYNC_LOG_LEVEL=info \
@@ -205,15 +313,8 @@ start_stack() {
   wait_for_sync
   echo "sync on http://localhost:$sync_port"
 
-  if [[ "$web" == true ]]; then
-    rt run -d --name logseq-web --network "$network" --restart unless-stopped \
-      -p "$web_port:80" "$web_image" >/dev/null
-    echo "web on http://localhost:$web_port"
-  else
-    echo "web disabled in config.yaml"
-  fi
-
   start_mcp_containers false "$graphs_dir" "${graphs[@]}"
+  start_proxy "$web" "$web_tls_dir" "$web_http_lan"
   show_mcp_portals
 }
 
@@ -261,7 +362,8 @@ start_mcp_containers() {
 }
 
 show_mcp_portals() {
-  local name graph port
+  local name graph route origin="http://localhost:$web_port"
+  if [[ -n "${settings[web_tls_dir]:-}" ]]; then origin="https://localhost:$web_port"; fi
   local -a names
   mapfile -t names < <(rt ps --filter 'name=logseq-mcp-' --filter 'status=running' --format '{{.Names}}')
   if [[ ${#names[@]} -eq 0 ]]; then
@@ -271,8 +373,8 @@ show_mcp_portals() {
   echo "Active MCP portals:"
   for name in "${names[@]}"; do
     graph="$(rt inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name" | sed -n 's/^LOGSEQ_GRAPH_NAME=//p')"
-    port="$(rt inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name" | sed -n 's/^LOGSEQ_MCP_PUBLISHED_PORT=//p')"
-    echo "  '$graph' -> http://localhost:$port/mcp"
+    route="$(route_slug "$graph")"
+    echo "  '$graph' -> $origin/mcp/$route"
   done
 }
 
@@ -298,6 +400,7 @@ case "${1:-up}" in
   update) start_stack --mcp-only "${2:-}" ;;
   stop) stop_stack ;;
   status)
+    read_settings
     rt ps -a --filter 'name=logseq-' --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
     show_mcp_portals
     ;;

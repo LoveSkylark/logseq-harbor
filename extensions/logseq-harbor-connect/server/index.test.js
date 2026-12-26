@@ -7,14 +7,17 @@ test("tools from every graph are listed with graph prefixes and calls route to t
   const downstreamHandlers = new Map();
   const calls = [];
   const toolsByUrl = {
-    "http://localhost:8080/mcp/personal": [{ name: "search", description: "Search" }],
-    "http://localhost:8080/mcp/work-sensa": [{ name: "search", description: "Search" }, { name: "getPage", description: "Get page" }]
+    "http://127.0.0.1:8080/mcp/personal": [{ name: "search", description: "Search" }],
+    "http://127.0.0.1:8080/mcp/work-sensa": [{ name: "search", description: "Search" }, { name: "getPage", description: "Get page" }]
   };
   const listedUrls = [];
   const listedAuthorizations = [];
+  const discoveryRedirects = [];
+  const transportOptions = [];
   const fetchStub = async (url, options = {}) => {
     listedUrls.push(String(url));
     listedAuthorizations.push(options.headers && options.headers.Authorization);
+    discoveryRedirects.push(options.redirect);
     return {
       ok: true,
       status: 200,
@@ -32,7 +35,7 @@ test("tools from every graph are listed with graph prefixes and calls route to t
     async close() {}
   }
   class StreamableHTTPClientTransport {
-    constructor(url) { this.url = url; }
+    constructor(url, options) { this.url = url; transportOptions.push(options); }
   }
   class Server {
     setRequestHandler(method, handler) { downstreamHandlers.set(method, handler); }
@@ -62,6 +65,12 @@ test("tools from every graph are listed with graph prefixes and calls route to t
   await started;
   assert.deepEqual(listedUrls, ["http://127.0.0.1:8080/mcp"]);
   assert.deepEqual(listedAuthorizations, ["Bearer test-only"]);
+  assert.deepEqual(discoveryRedirects, ["error"]);
+  assert.equal(transportOptions.length, 2);
+  for (const options of transportOptions) {
+    assert.equal(options.requestInit.headers.Authorization, "Bearer test-only");
+    assert.equal(options.requestInit.redirect, "error");
+  }
 
   const listed = await downstreamHandlers.get("tools/list")({ params: {} }, {});
   // Arrays created inside the vm context fail strict deep-equality, so compare strings.
@@ -74,7 +83,7 @@ test("tools from every graph are listed with graph prefixes and calls route to t
     { params: { name: "Work-Sensa__getPage", arguments: { title: "x" } } },
     { signal }
   );
-  assert.equal(calls[0].url.href, "http://localhost:8080/mcp/work-sensa");
+  assert.equal(calls[0].url.href, "http://127.0.0.1:8080/mcp/work-sensa");
   assert.equal(calls[0].params.name, "getPage");
   assert.equal(calls[0].params.arguments.title, "x");
   assert.equal(calls[0].signal, signal);

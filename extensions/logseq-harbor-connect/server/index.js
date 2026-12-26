@@ -18,7 +18,10 @@ function fail(message) {
 const token = process.env.LOGSEQ_MCP_TOKEN;
 let proxyUrl;
 try {
-  proxyUrl = parseProxyUrl(process.env.LOGSEQ_MCP_PROXY_URL || "http://127.0.0.1:8080");
+  proxyUrl = parseProxyUrl(
+    process.env.LOGSEQ_MCP_PROXY_URL || "http://127.0.0.1:8080",
+    process.env.LOGSEQ_ALLOW_REMOTE_HTTP === "true"
+  );
 } catch (error) {
   fail(error.message);
 }
@@ -32,6 +35,7 @@ async function discoverGraphs(baseUrl) {
   try {
     response = await fetch(listUrl, {
       headers: { Authorization: `Bearer ${token}` },
+      redirect: "error",
       signal: AbortSignal.timeout(10000)
     });
   } catch (error) {
@@ -43,7 +47,7 @@ async function discoverGraphs(baseUrl) {
   if (!response.ok) {
     throw new Error(`The Logseq proxy at ${listUrl} returned HTTP ${response.status}.`);
   }
-  return parseGraphList(await response.json());
+  return parseGraphList(await response.json(), baseUrl);
 }
 
 async function listAllTools(client) {
@@ -60,11 +64,12 @@ async function listAllTools(client) {
 async function connectGraph(graph) {
   const client = new Client({
     name: `Logseq Harbor Connect (${graph.name})`,
-    version: "0.1.8"
+    version: "0.1.11"
   }, { capabilities: {} });
   const transport = new StreamableHTTPClientTransport(graph.url, {
     requestInit: {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: "error"
     }
   });
   await client.connect(transport);
@@ -109,7 +114,7 @@ async function start() {
 
   serveStdio(() => {
     const server = new Server(
-      { name: "Logseq Harbor Connect", version: "0.1.8" },
+      { name: "Logseq Harbor Connect", version: "0.1.11" },
       { capabilities: { tools: {} } }
     );
     server.setRequestHandler("tools/list", async () => {

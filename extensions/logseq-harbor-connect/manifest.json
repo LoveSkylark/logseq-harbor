@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "logseq-harbor-connect",
   "display_name": "Logseq Harbor Connect",
-  "version": "0.1.9",
+  "version": "0.1.11",
   "description": "Connect Claude Desktop to every Logseq MCP graph behind the Harbor proxy. Graphs are discovered from /mcp; tool names are prefixed with the graph name.",
   "author": {
     "name": "Logseq local development"
@@ -15,7 +15,9 @@
       "args": ["${__dirname}/server/index.js"],
       "env": {
         "LOGSEQ_MCP_PROXY_URL": "${user_config.logseq_proxy_url}",
-        "LOGSEQ_MCP_TOKEN": "${user_config.logseq_api_token}"
+        "LOGSEQ_MCP_TOKEN": "${user_config.logseq_api_token}",
+        "LOGSEQ_ALLOW_REMOTE_HTTP": "${user_config.allow_remote_http}",
+        "NODE_EXTRA_CA_CERTS": "${user_config.ca_certificate}"
       }
     }
   },
@@ -23,7 +25,7 @@
     "logseq_proxy_url": {
       "type": "string",
       "title": "Logseq proxy URL",
-      "description": "The root address of the Harbor reverse proxy. Graphs are read from its /mcp list. Example: http://127.0.0.1:8080",
+      "description": "The Harbor proxy root, for example https://192.168.101.202:8080. Remote HTTP requires the testing option below.",
       "default": "http://127.0.0.1:8080",
       "required": true
     },
@@ -33,6 +35,20 @@
       "description": "The logseq_mcp_token value from the Harbor config.yaml. Claude Desktop stores this as a sensitive value.",
       "sensitive": true,
       "required": true
+    },
+    "allow_remote_http": {
+      "type": "boolean",
+      "title": "Allow remote HTTP for testing",
+      "description": "Insecure: exposes your MCP token and graph traffic to the network. Enable only temporarily on a trusted network.",
+      "default": false,
+      "required": false
+    },
+    "ca_certificate": {
+      "type": "string",
+      "title": "CA certificate path (optional)",
+      "description": "Full path to the Harbor public CA certificate on this computer when using a private CA. Leave blank for a publicly trusted certificate or local HTTP.",
+      "default": "",
+      "required": false
     }
   },
   "tools_generated": true,

@@ -35,10 +35,10 @@ RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && rm -rf /var/lib/apt/lists/* \
     && corepack enable && corepack prepare pnpm@10.33.0 --activate
 
-# OCaml toolchain for the bundled CLI (CI uses 5.1.1)
+# OCaml toolchain for the bundled CLI (CI uses 5.5.2)
 RUN opam init --disable-sandboxing --yes --bare \
-    && opam switch create 5.1.1 --yes
-ENV OPAMSWITCH=5.1.1
+    && opam switch create 5.5.2 --yes
+ENV OPAMSWITCH=5.5.2
 
 WORKDIR /src
 

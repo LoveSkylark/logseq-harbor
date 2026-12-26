@@ -7,17 +7,17 @@ function slugify(name) {
 }
 
 // The proxy root, e.g. http://127.0.0.1:8080. Graph routes are discovered from /mcp.
-function parseProxyUrl(text) {
+function parseProxyUrl(text, allowRemoteHttp = false) {
   let url;
   try {
     url = new URL(String(text).trim());
   } catch {
     throw new Error("The Logseq proxy URL is not a valid URL.");
   }
-  if (!loopbackHosts.has(url.hostname)) {
-    throw new Error("The Logseq proxy URL must point to a loopback address.");
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && (loopbackHosts.has(url.hostname) || allowRemoteHttp === true))) {
+    throw new Error("The Logseq proxy URL must use HTTPS, or HTTP on a loopback address. Enable remote HTTP only for temporary testing.");
   }
-  if (url.pathname !== "/" || url.search || url.hash) {
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
     throw new Error("The Logseq proxy URL should be the root address, such as http://127.0.0.1:8080.");
   }
   return url;
@@ -25,7 +25,7 @@ function parseProxyUrl(text) {
 
 // Entries come from the proxy's /mcp list: { graphs: [{ graph, route, url }] }.
 // The bare array used by earlier proxies is still accepted.
-function parseGraphList(value) {
+function parseGraphList(value, proxyUrl) {
   const entries = Array.isArray(value) ? value : value?.graphs;
   if (!Array.isArray(entries)) {
     throw new Error("The Logseq proxy /mcp endpoint did not return a graph list.");
@@ -42,8 +42,12 @@ function parseGraphList(value) {
     } catch {
       throw new Error(`Graph "${name}" has an invalid MCP URL.`);
     }
-    if (!loopbackHosts.has(url.hostname) || !/^\/mcp\/[^/]+$/.test(url.pathname)) {
-      throw new Error(`Graph "${name}" must use a loopback /mcp/<graph> URL.`);
+    const sameOrigin = url.origin === proxyUrl.origin;
+    const loopbackAlias = loopbackHosts.has(url.hostname) && loopbackHosts.has(proxyUrl.hostname)
+      && url.protocol === proxyUrl.protocol && url.port === proxyUrl.port;
+    if ((!sameOrigin && !loopbackAlias) || url.username || url.password || url.search || url.hash
+        || !/^\/mcp\/[^/]+$/.test(url.pathname)) {
+      throw new Error(`Graph "${name}" must use a /mcp/<graph> URL on the configured proxy origin.`);
     }
 
     const slug = slugify(name);
@@ -51,7 +55,7 @@ function parseGraphList(value) {
     if (slugs.has(slug)) throw new Error(`Two graphs map to the same tool prefix "${slug}".`);
     slugs.add(slug);
 
-    graphs.push({ name, slug, url });
+    graphs.push({ name, slug, url: new URL(url.pathname, proxyUrl) });
   }
   return graphs;
 }

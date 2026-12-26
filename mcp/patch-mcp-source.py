@@ -26,23 +26,13 @@ PATCHES = {
         (
             '''(defn- validate-auth-token
   [token]
-  (let [token (string/replace token "Bearer " "")]
-    (when-let [valid-tokens (cfgs/get-item :server/tokens)]
-      (when (or (string/blank? token)
-                (not (some #(or (= % token)
-                                (= (:value %) token)) valid-tokens)))
-        (throw (js/Error. "Access Denied!"))))))''',
+  (server-auth/validate-auth-token token (cfgs/get-item :server/tokens)))''',
             '''(defn- validate-auth-token
   [token]
-  (let [token (string/replace token "Bearer " "")
-        env-token (env-value "LOGSEQ_MCP_TOKEN")
-        valid-tokens (cfgs/get-item :server/tokens)]
-    (when (or env-token valid-tokens)
-      (when (or (string/blank? token)
-                (not (or (and env-token (= env-token token))
-                         (some #(or (= % token)
-                                    (= (:value %) token)) valid-tokens))))
-        (throw (js/Error. "Access Denied!"))))))''',
+  (let [tokens (normalize-tokens (cfgs/get-item :server/tokens))
+        env-token (env-value "LOGSEQ_MCP_TOKEN")]
+    (server-auth/validate-auth-token token (cond-> tokens
+                                             env-token (conj env-token)))))''',
         ),
         (
             '''  (let [t (setup-state-watch!)]
@@ -125,6 +115,10 @@ PATCHES = {
 def apply(path, replacements):
     with open(path, encoding="utf-8", newline="") as f:
         text = f.read()
+    if (path.endswith("src/main/frontend/worker/sync/download.cljs")
+            and "(defn- snapshot-stream-request-url" in text):
+        print("snapshot URL handling already present")
+        return
     crlf = "\r\n" in text
     for old, new in replacements:
         if crlf:

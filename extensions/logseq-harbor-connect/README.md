@@ -23,7 +23,7 @@ In Claude Desktop, open **Settings > Desktop app**, choose **Manage** next to
 **Extensions**, then **Advanced settings > Install Extension...** and select the
 `.mcpb` file.
 
-Set the two fields:
+Configure these fields:
 
 - **Logseq proxy URL**: the root address of the Harbor reverse proxy, default
   `http://127.0.0.1:8080`. The bridge reads the graph list from its `/mcp`
@@ -31,12 +31,29 @@ Set the two fields:
   Harbor regenerates the proxy and the extension restarts.
 - **Logseq MCP token**: the `logseq_mcp_token` value from Harbor's `config.yaml`.
   Harbor's MCP containers and the proxy's `/mcp` page all require it.
+- **Allow remote HTTP for testing**: disabled by default. Enable only temporarily
+  on a trusted network when using an HTTP LAN endpoint. HTTP exposes the MCP
+  token and graph traffic to anyone able to observe the connection.
+- **CA certificate path (optional)**: for a private CA, copy the public `ca.crt`
+  from the Harbor host to this computer and enter its full path, for example
+  `C:\Users\YourName\logseq-harbor\ca.crt`. Do not copy the CA private key.
+  Leave this blank for local HTTP or a publicly trusted certificate. Node reads
+  this certificate at startup; restart the extension after changing it.
+
+For remote access, prefer the HTTPS address, for example
+`https://192.168.101.202:8080`. The certificate must be valid for that address.
+For temporary HTTP testing, enable **Allow remote HTTP for testing** and use
+the Harbor LAN HTTP endpoint, for example `http://192.168.101.202:8081`.
+Disable the option and switch to HTTPS when the certificate is ready.
 
 ## Behavior
 
-- The proxy URL must be a loopback address (`127.0.0.1`, `localhost`, or `[::1]`)
-  and must be the root address with no path.
-- Each graph from `/mcp` must be a loopback `/mcp/<route>` URL.
+- The proxy URL must be a root address without credentials or a path. HTTPS and
+  HTTP on loopback (`127.0.0.1`, `localhost`, or `[::1]`) are allowed by default;
+  remote HTTP requires the explicit testing option.
+- Each graph from `/mcp` must be a `/mcp/<route>` URL on the configured proxy
+  origin. Equivalent loopback hostnames are normalized to the configured host.
+  Redirects are rejected so the token is not forwarded to another server.
 - The bridge connects to every graph at startup. A graph that can't connect is
   logged and skipped, and the others keep working. If none connect, the bridge exits.
 - Tool calls go to the graph named by the prefix. An unknown prefix returns an error.

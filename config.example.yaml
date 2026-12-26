@@ -5,6 +5,10 @@ graphs:
   - my-graph
   - another-graph
 web: true
+# Linux HTTPS: directory containing server.crt and server.key.
+# web_tls_dir: ~/logseq-harbor/tls
+# Optional while HTTPS is enabled: expose unencrypted HTTP on LAN port 8081.
+# web_http_lan: false
 web_user: <username for the web app>
 web_password: <password for the web app>
 graphs_dir: ~/logseq-harbor/graphs

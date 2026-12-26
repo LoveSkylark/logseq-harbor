@@ -113,6 +113,28 @@ Values can be set in the environment instead, which overrides `config.yaml` (for
 `logseq_e2ee_password` is the encryption password you use in the desktop app. Headless MCP containers need it to
 download encrypted graphs; without it their graphs stay empty. It is optional for unencrypted graphs.
 
+### HTTPS on Linux
+
+For remote browser access, configure `web_tls_dir` in `config.yaml` with an absolute path or a
+`~/` path containing `server.crt` and `server.key`. The certificate must be valid for the address
+used by the browser and trusted on each client device. Keep the private key confidential. Run
+`./harbor.sh up` to serve HTTPS on port 8080; plain HTTP remains available only on host localhost
+port 8081. To expose HTTP on port 8081 to the LAN temporarily, set `web_http_lan: true` and run
+`./harbor.sh update`. HTTP transmits credentials and data unencrypted; browsers also do not provide
+the secure storage APIs Logseq needs when using HTTP on a LAN IP. Remove the setting or set it to
+`false` and run `update` to restrict HTTP to localhost again. The Linux web server also forwards
+`/sync/` to the sync container. Without
+`web_tls_dir`, Linux retains the existing HTTP-only behavior.
+
+Browser storage is scoped to the origin, so switching from HTTP to HTTPS or between hosts starts
+with separate browser-local data. This setting applies to `harbor.sh`, not `harbor.ps1`.
+
+The Linux launcher exposes a bearer-protected JSON graph list at `/mcp` and proxies each graph at
+`/mcp/<route>`. The list uses the scheme and host of the request, so its URLs work for both LAN
+and localhost clients. Run `./harbor.sh update` after adding or removing graphs. Linux also keeps
+the existing direct MCP ports for compatibility; those ports use HTTP, so use the HTTPS proxy on
+untrusted networks. Python 3 is required to generate the proxy configuration.
+
 ## Build
 
 Build the images and the packaged skill and extension from this folder. Run it again after changes to `logseq`, `sync`, `web`, `mcp`, `skills/logseq-harbor` or `extensions/logseq-harbor-connect`:
