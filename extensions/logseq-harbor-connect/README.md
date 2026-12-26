@@ -15,7 +15,8 @@ appears as `Work-Sensa__getPage`. Slugs keep only letters, digits, and hyphens.
 ```
 
 The package is written to `logseq-harbor-connect.mcpb` in this folder. Pass `-OutputPath`
-to choose another location.
+to choose another location. The standard package is tracked in Git; rebuild and
+commit it when the extension changes. Other `.mcpb` output files are ignored.
 
 ## Install
 

@@ -1,2 +1,3 @@
 node_modules/
 *.mcpb
+!logseq-harbor-connect.mcpb
